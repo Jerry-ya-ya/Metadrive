@@ -1,4 +1,5 @@
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -14,8 +15,12 @@ from env_utils import get_final_status, make_metadrive_env
 from model_metadata import resolve_model_map
 
 
-def run_one_episode(model, max_steps, map_name=None):
-    config_override = {"map": map_name} if map_name else None
+def run_one_episode(model, max_steps, map_name=None, seed=None):
+    config_override = {}
+    if map_name:
+        config_override["map"] = map_name
+    if seed is not None:
+        config_override.update(start_seed=seed, num_scenarios=1)
     env = make_metadrive_env(config_override)
     try:
         obs, info = env.reset()
@@ -32,6 +37,7 @@ def run_one_episode(model, max_steps, map_name=None):
                 break
 
         return {
+            "seed": seed,
             "reward": total_reward,
             "completion": info.get("route_completion", 0.0) * 100,
             "steps": steps,
@@ -41,13 +47,16 @@ def run_one_episode(model, max_steps, map_name=None):
         env.close()
 
 
-def evaluate_model(model, episodes=5, max_steps=1000, map_name=None):
+def evaluate_model(model, episodes=5, max_steps=1000, map_name=None, start_seed=1):
     if episodes < 1:
         raise ValueError("episodes must be at least 1")
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1")
 
-    return [run_one_episode(model, max_steps, map_name) for _ in range(episodes)]
+    return [
+        run_one_episode(model, max_steps, map_name, start_seed + index)
+        for index in range(episodes)
+    ]
 
 
 def format_evaluation_report(results, model_path, map_name=None):
@@ -63,6 +72,7 @@ def format_evaluation_report(results, model_path, map_name=None):
     for index, result in enumerate(results, start=1):
         lines.append(
             f"Episode {index:02d} | "
+            f"seed={result['seed']} | "
             f"reward={result['reward']:.2f} | "
             f"completion={result['completion']:.1f}% | "
             f"steps={result['steps']} | "
@@ -94,11 +104,26 @@ def save_evaluation_report(results, model_path, output_path, map_name=None):
     return output_path
 
 
+def save_evaluation_json(results, model_path, map_name, output_path):
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        json.dumps(
+            {"model": str(model_path), "map": map_name, "results": results},
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    return output_path
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-path", type=str, default=str(MODEL_PATH))
     parser.add_argument("--episodes", type=int, default=5)
     parser.add_argument("--max-steps", type=int, default=1000)
+    parser.add_argument("--start-seed", type=int, default=METADRIVE_CONFIG["start_seed"])
     parser.add_argument(
         "--map",
         dest="map_name",
@@ -108,6 +133,11 @@ def main():
         "--output",
         type=str,
         default=str(OUTPUT_DIR / "model_evaluation.txt"),
+    )
+    parser.add_argument(
+        "--json-output",
+        type=str,
+        help="JSON report path (defaults to the text report path with a .json extension).",
     )
     args = parser.parse_args()
 
@@ -127,8 +157,15 @@ def main():
         model=model,
         default_map=METADRIVE_CONFIG["map"],
     )
-    results = evaluate_model(model, args.episodes, args.max_steps, map_name)
+    results = evaluate_model(
+        model, args.episodes, args.max_steps, map_name, args.start_seed
+    )
     save_evaluation_report(results, model_path, output_path, map_name)
+    json_path = Path(args.json_output) if args.json_output else output_path.with_suffix(".json")
+    if not json_path.is_absolute():
+        json_path = PROJECT_ROOT / json_path
+    save_evaluation_json(results, model_path, map_name, json_path)
+    print(f"Saved machine-readable evaluation to: {json_path}")
     print(f"Saved evaluation report to: {output_path}")
 
 

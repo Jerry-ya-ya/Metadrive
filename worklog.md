@@ -53,3 +53,5 @@
 - Enable CUDA GPU training for the Docker web app with device validation and status reporting.
 
 - Show live PPO training progress and stabilize MetaDrive offscreen rendering in Docker.
+
+- Record failed evaluation seeds in first-person videos with per-seed reports.

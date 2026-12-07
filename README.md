@@ -228,7 +228,9 @@ python continue_train.py --timesteps 50000
 python -m analyze.model_evaluate --episodes 5 --output outputs/model_evaluation.txt
 ```
 
-The evaluation summary is written to `outputs/model_evaluation.txt`.
+The readable summary and per-episode seed data are automatically written to
+`outputs/model_evaluation.txt` and `outputs/model_evaluation.json`. Use
+`--json-output` only when you want to choose a different JSON path.
 
 ## Record Video
 
@@ -245,9 +247,12 @@ videos/metadrive_driving_1stp_video.txt
 
 ## Run the Model Test Suite
 
-Use the PowerShell trigger script to run the evaluation first and the
-first-person recording second. Each test remains an independent Python command;
-the trigger stops immediately if either command fails.
+Use the PowerShell trigger script to evaluate the model, replay each seed whose
+evaluation status was not `arrive_dest` by recording a first-person video for
+each one, and then make the regular first-person recording. Each failed seed
+gets its own MP4 and readable recording report, plus an aggregate text summary.
+Evaluation records a distinct, explicit seed for every episode in both text
+and JSON reports.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\run_model_tests.ps1 -TestName "sc_seed_85" -ModelPath "models\ppo_metadrive.zip" -Episodes 5 -MaxSteps 1000 -RecordSteps 1000 -Seed 85
@@ -261,6 +266,10 @@ new so an earlier test result is not overwritten. The command creates
 model_backup/
 └── sc_seed_85/
     ├── evaluation.txt
+    ├── evaluation.json
+    ├── failed_seed_replay.txt
+    ├── failed_seed_<seed>.mp4
+    ├── failed_seed_<seed>_recording.txt
     ├── recording.txt
     ├── first_person.mp4
     └── run_summary.txt
@@ -268,6 +277,17 @@ model_backup/
 
 The reports are produced by their corresponding Python scripts, while
 `run_summary.txt` confirms that the complete sequence finished successfully.
+To replay failures from any model/evaluation pair independently, run
+the following command. This tool is also auto-discovered in the CLI under the
+`analyze` package.
+
+```bash
+python -m analyze.replay_failed_seeds --model-path models/ppo_metadrive.zip --evaluation-report model_backup/sc_seed_85/evaluation.json --output outputs/failed_seed_replay.txt
+```
+
+The replay tool also accepts the corresponding `evaluation.txt` report. It
+uses `record/1st_person.py` for each failed seed and saves the videos, per-seed
+recording reports, and aggregate summary beside the `--output` text file.
 
 ## TensorBoard
 
