@@ -1,16 +1,29 @@
 from metadrive import MetaDriveEnv
-from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecMonitor
 
 from config import METADRIVE_CONFIG
 
 from wrappers.turn_slowdown import TurnSlowDownWrapper
 from wrappers.squeeze_image_stack import ImagePreprocessWrapper
+from wrappers.seed_list import SeedListWrapper
+from wrappers.speed_cap import SpeedCapWrapper
+from wrappers.speed_penalty import SpeedPenaltyWrapper
 
-def make_metadrive_env(config_override=None):
+def make_metadrive_env(config_override=None, seeds=None):
     config = dict(METADRIVE_CONFIG)
 
     if config_override:
         config.update(config_override)
+    # Not a MetaDrive option: handled by SpeedCapWrapper below.
+    speed_cap = config.pop("speed_cap", None)
+    # Not MetaDrive options either: handled by SpeedPenaltyWrapper below.
+    speed_penalty = config.pop("speed_penalty", None)
+    speed_penalty_coef = config.pop("speed_penalty_coef", 0.02)
+
+    if seeds:
+        # MetaDrive only accepts seeds inside one contiguous range.
+        config["start_seed"] = min(seeds)
+        config["num_scenarios"] = max(seeds) - min(seeds) + 1
 
     print("num_scenarios =", config.get("num_scenarios"))
     print("start_seed =", config.get("start_seed"))
@@ -24,13 +37,35 @@ def make_metadrive_env(config_override=None):
         turn_slow_factor = 0.8,
     )
 
+    if speed_cap:
+        print(f"Speed cap: brake above {speed_cap} km/h")
+        env = SpeedCapWrapper(env, speed_cap)
+
+    if speed_penalty:
+        print(f"Speed penalty: {speed_penalty_coef} per km/h above {speed_penalty}")
+        env = SpeedPenaltyWrapper(env, speed_penalty, speed_penalty_coef)
+
     env = ImagePreprocessWrapper(env)
+
+    if seeds:
+        print(f"Training seeds ({len(seeds)}): {sorted(seeds)}")
+        env = SeedListWrapper(env, seeds)
 
     return env
 
-def build_vec_env(config_override=None):
+def build_vec_env(config_override=None, seeds=None, maps=None):
+    if maps:
+        # MetaDrive allows one engine per process, so each map runs in its own subprocess.
+        def _make_map_env(map_name):
+            override = dict(config_override or {})
+            override["map"] = map_name
+            return lambda: make_metadrive_env(override, seeds=seeds)
+
+        env = SubprocVecEnv([_make_map_env(m) for m in maps], start_method="spawn")
+        return VecMonitor(env)
+
     def _make_env():
-        return make_metadrive_env(config_override)
+        return make_metadrive_env(config_override, seeds=seeds)
 
     env = DummyVecEnv([_make_env])
     env = VecMonitor(env)
